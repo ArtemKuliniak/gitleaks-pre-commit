@@ -1,0 +1,41 @@
+#!/bin/sh
+# Rejects a commit if gitleaks finds secrets.
+# Enable: git config hooks.gitleaks.enable true
+[ "$(git config --bool hooks.gitleaks.enable)" = "true" ] || exit 0
+
+VERSION=8.30.1
+DIR="$HOME/.gitleaks-hook"
+
+# Install gitleaks for the current OS on the first run
+if [ ! -x "$DIR/gitleaks" ]; then
+    case "$(uname -s)" in
+        Linux)  OS=linux;   EXT=tar.gz ;;
+        Darwin) OS=darwin;  EXT=tar.gz ;;
+        *)      OS=windows; EXT=zip ;;    # Git Bash
+    esac
+    case "$(uname -m)" in
+        arm64|aarch64) ARCH=arm64 ;;
+        *)             ARCH=x64 ;;
+    esac
+
+    echo "Installing gitleaks $VERSION ($OS/$ARCH)..."
+    mkdir -p "$DIR"
+    URL="https://github.com/gitleaks/gitleaks/releases/download/v$VERSION/gitleaks_${VERSION}_${OS}_${ARCH}.$EXT"
+    curl -sSfL "$URL" -o "$DIR/archive" || { echo "Download failed, commit rejected."; exit 1; }
+    if [ "$EXT" = zip ]; then unzip -oq "$DIR/archive" -d "$DIR"; else tar -xzf "$DIR/archive" -C "$DIR"; fi
+fi
+
+# Extra rule: the default one misses "TELE_TOKEN=..."
+export GITLEAKS_CONFIG_TOML="
+[extend]
+useDefault = true
+[[rules]]
+id = 'telegram-token'
+description = 'Telegram bot token'
+regex = '[0-9]{8,10}:AA[A-Za-z0-9_-]{33}'
+"
+
+if ! "$DIR/gitleaks" git --pre-commit --staged --redact --verbose; then
+    echo "ERROR: gitleaks check failed, commit rejected."
+    exit 1
+fi
